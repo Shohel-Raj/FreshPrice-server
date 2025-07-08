@@ -37,7 +37,6 @@ async function run() {
     // Generate jwt token
     app.post('/jwt', async (req, res) => {
       const email = req.body
-
       if (!email?.email) {
         return res.status(400).send({ error: 'Invalid email' })
       }
@@ -76,6 +75,13 @@ async function run() {
       res.send(result)
     })
 
+    // get a user's role
+    app.get('/user/role/:email', async (req, res) => {
+      const email = req.params.email
+      const result = await usersCollection.findOne({ email })
+      if (!result) return res.status(404).send({ message: 'User Not Found.' })
+      res.send({ role: result?.role })
+    })
 
 
 
