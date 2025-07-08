@@ -2,7 +2,7 @@ require('dotenv').config()
 const express = require('express')
 const cors = require('cors')
 const cookieParser = require('cookie-parser')
-const { MongoClient, ServerApiVersion,  } = require('mongodb')
+const { MongoClient, ServerApiVersion, } = require('mongodb')
 const jwt = require('jsonwebtoken')
 const port = process.env.PORT || 3000
 const app = express()
@@ -27,6 +27,8 @@ const client = new MongoClient(process.env.MONGODB_URI, {
   },
 })
 async function run() {
+  const db = client.db('FreshPrice')
+  const usersCollection = db.collection('users')
 
   try {
     // Connect the client to the server	(optional starting in v4.7)
@@ -48,6 +50,31 @@ async function run() {
       res.send({ success: true, token })
     })
 
+
+    // save or update a users info in db
+    app.post('/user', async (req, res) => {
+      const userData = req.body
+      userData.role = 'user'
+      userData.created_at = new Date().toISOString()
+      userData.last_loggedIn = new Date().toISOString()
+      const query = {
+        email: userData?.email,
+      }
+      const alreadyExists = await usersCollection.findOne(query)
+      console.log('User already exists: ', !!alreadyExists)
+      if (!!alreadyExists) {
+        console.log('Updating user data......')
+        const result = await usersCollection.updateOne(query, {
+          $set: { last_loggedIn: new Date().toISOString() },
+        })
+        return res.send(result)
+      }
+
+      console.log('Creating user data......')
+      // return console.log(userData)
+      const result = await usersCollection.insertOne(userData)
+      res.send(result)
+    })
 
 
 
