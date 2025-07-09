@@ -30,6 +30,7 @@ async function run() {
   const db = client.db('FreshPrice')
   const usersCollection = db.collection('users')
   const addCollection = db.collection('advertisements')
+  const productCollection = db.collection('Productts')
 
   try {
     // Connect the client to the server	(optional starting in v4.7)
@@ -50,7 +51,7 @@ async function run() {
       res.send({ success: true, token })
     })
 
-
+    // ---------------------------------------user end-points start ---------------------------------
     // save or update a users info in db
     app.post('/user', async (req, res) => {
       const userData = req.body
@@ -76,7 +77,37 @@ async function run() {
       res.send(result)
     })
 
+    // get a user's role
+    app.get('/user/role/:email', async (req, res) => {
+      const email = req.params.email
+      const result = await usersCollection.findOne({ email })
+      if (!result) return res.status(404).send({ message: 'User Not Found.' })
+      res.send({ role: result?.role })
+    })
+    // ---------------------------------------user end-points start ---------------------------------
 
+
+
+    // ---------------------------------------products end-points start ---------------------------------
+
+    app.post('/products', async (req, res) => {
+      const productData = req.body;
+      const result = await productCollection.insertOne(productData);
+      res.send(result)
+    })
+    app.get('/products', async (req, res) => {
+      const vendorEmail = req.query.vendor;
+    // return  console.log(vendorEmail);
+      const result = await productCollection.find({ vendorEmail}).toArray();
+      res.send(result);
+    });
+
+
+
+    // ---------------------------------------products end-points end ---------------------------------
+
+
+    // ---------------------------------------ads end-points start ---------------------------------
     // save vendor added advertisement to db
     app.post('/advertisements', async (req, res) => {
       const advertisement = req.body;
@@ -87,7 +118,7 @@ async function run() {
     // Get ads by vendor (requires vendorEmail in query)
     app.get('/ads', async (req, res) => {
       const { vendorEmail } = req.query;
-      const result = await addCollection.find({email: vendorEmail }).toArray();
+      const result = await addCollection.find({ email: vendorEmail }).toArray();
       res.send(result);
     });
 
@@ -109,13 +140,7 @@ async function run() {
       res.send(result);
     });
 
-    // get a user's role
-    app.get('/user/role/:email', async (req, res) => {
-      const email = req.params.email
-      const result = await usersCollection.findOne({ email })
-      if (!result) return res.status(404).send({ message: 'User Not Found.' })
-      res.send({ role: result?.role })
-    })
+    // ---------------------------------------ads end-points end ---------------------------------
 
 
 
