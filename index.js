@@ -29,6 +29,7 @@ const client = new MongoClient(process.env.MONGODB_URI, {
 async function run() {
   const db = client.db('FreshPrice')
   const usersCollection = db.collection('users')
+  const addCollection = db.collection('advertisements')
 
   try {
     // Connect the client to the server	(optional starting in v4.7)
@@ -74,6 +75,15 @@ async function run() {
       const result = await usersCollection.insertOne(userData)
       res.send(result)
     })
+
+
+    // save vendor added advertisement to db
+    app.post('/advertisements',async(req,res)=>{
+      const advertisement=req.body;
+      const result = await addCollection.insertOne(advertisement);
+      res.send(result)
+    })
+
 
     // get a user's role
     app.get('/user/role/:email', async (req, res) => {
