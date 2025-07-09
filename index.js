@@ -2,7 +2,7 @@ require('dotenv').config()
 const express = require('express')
 const cors = require('cors')
 const cookieParser = require('cookie-parser')
-const { MongoClient, ServerApiVersion, } = require('mongodb')
+const { MongoClient, ServerApiVersion, ObjectId, } = require('mongodb')
 const jwt = require('jsonwebtoken')
 const port = process.env.PORT || 3000
 const app = express()
@@ -78,12 +78,36 @@ async function run() {
 
 
     // save vendor added advertisement to db
-    app.post('/advertisements',async(req,res)=>{
-      const advertisement=req.body;
+    app.post('/advertisements', async (req, res) => {
+      const advertisement = req.body;
       const result = await addCollection.insertOne(advertisement);
       res.send(result)
     })
 
+    // Get ads by vendor (requires vendorEmail in query)
+    app.get('/ads', async (req, res) => {
+      const { vendorEmail } = req.query;
+      const result = await addCollection.find({email: vendorEmail }).toArray();
+      res.send(result);
+    });
+
+    // update ads 
+    app.put('/ads/:id', async (req, res) => {
+      const id = req.params.id;
+      const updateData = req.body;
+      const result = await addCollection.updateOne(
+        { _id: new ObjectId(id) },
+        { $set: updateData }
+      );
+      res.send(result);
+    });
+
+    // delete ads 
+    app.delete('/ads/:id', async (req, res) => {
+      const id = req.params.id;
+      const result = await addCollection.deleteOne({ _id: new ObjectId(id) });
+      res.send(result);
+    });
 
     // get a user's role
     app.get('/user/role/:email', async (req, res) => {
