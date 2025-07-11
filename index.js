@@ -165,6 +165,45 @@ async function run() {
     });
 
     // ---------------------------------------products end-points end ---------------------------------
+app.get('/total/products', async (req, res) => {
+  try {
+    const page = parseInt(req.query.page) || 1;
+    const limit = parseInt(req.query.limit) || 12;
+    const skip = (page - 1) * limit;
+    const sort = req.query.sort || 'desc';
+    const filterDate = req.query.date;
+    console.log(filterDate);
+
+    const query = {};
+
+    // ✅ Only apply date filter if valid
+    if (filterDate && !isNaN(new Date(filterDate))) {
+      query['prices'] = {
+        $elemMatch: {
+          date: filterDate,
+        },
+      };
+    }
+
+    const sortOption = { 'prices.price': sort === 'asc' ? 1 : -1 };
+
+    const total = await productCollection.countDocuments(query);
+
+    const products = await productCollection
+      .find(query)
+      .sort(sortOption)
+      .skip(skip)
+      .limit(limit)
+      .toArray();
+
+    res.send({ total, products });
+  } catch (err) {
+    console.error('Error fetching products:', err);
+    res.status(500).send({ error: 'Failed to fetch products' });
+  }
+});
+
+
 
 
     // ---------------------------------------ads end-points start ---------------------------------
