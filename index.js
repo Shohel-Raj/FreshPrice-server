@@ -56,26 +56,53 @@ async function run() {
     app.post('/user', async (req, res) => {
       const userData = req.body
       userData.role = 'user'
+      userData.status = 'not-verified'
       userData.created_at = new Date().toISOString()
       userData.last_loggedIn = new Date().toISOString()
       const query = {
         email: userData?.email,
       }
       const alreadyExists = await usersCollection.findOne(query)
-      console.log('User already exists: ', !!alreadyExists)
       if (!!alreadyExists) {
-        console.log('Updating user data......')
         const result = await usersCollection.updateOne(query, {
           $set: { last_loggedIn: new Date().toISOString() },
         })
         return res.send(result)
       }
 
-      console.log('Creating user data......')
-      // return console.log(userData)
       const result = await usersCollection.insertOne(userData)
       res.send(result)
     })
+
+
+    app.get('/users', async (req, res) => {
+      try {
+        const page = parseInt(req.query.page) || 1;
+        const limit = parseInt(req.query.limit) || 10;
+        const skip = (page - 1) * limit;
+        const emailToSkip = req.query.email;
+
+        const filter = emailToSkip ? { email: { $ne: emailToSkip } } : {};
+
+        const totalUsers = await usersCollection.countDocuments(filter);
+        const users = await usersCollection
+          .find(filter)
+          .skip(skip)
+          .limit(limit)
+          .toArray();
+
+        res.status(200).json({
+          users,
+          totalUsers,
+          currentPage: page,
+          totalPages: Math.ceil(totalUsers / limit),
+        });
+      } catch (error) {
+        console.error('Error fetching users:', error);
+        res.status(500).json({ message: 'Internal server error' });
+      }
+    });
+
 
     // get a user's role
     app.get('/user/role/:email', async (req, res) => {
@@ -84,6 +111,23 @@ async function run() {
       if (!result) return res.status(404).send({ message: 'User Not Found.' })
       res.send({ role: result?.role })
     })
+
+
+    // admin use role update 
+    app.patch('/users/:id', async (req, res) => {
+      const { id } = req.params;
+      const { role } = req.body;
+
+      const status = (role === 'admin' || role === 'vendor') ? 'verified' : 'not-verified';
+
+      const result = await usersCollection.updateOne(
+        { _id: new ObjectId(id) },
+        { $set: { role, status } }
+      );
+
+      res.send(result);
+    });
+
     // ---------------------------------------user end-points start ---------------------------------
 
 
@@ -97,12 +141,28 @@ async function run() {
     })
     app.get('/products', async (req, res) => {
       const vendorEmail = req.query.vendor;
-    // return  console.log(vendorEmail);
-      const result = await productCollection.find({ vendorEmail}).toArray();
+      // return  console.log(vendorEmail);
+      const result = await productCollection.find({ vendorEmail }).toArray();
       res.send(result);
     });
 
+    // patch ads 
+    app.patch('/products/:id', async (req, res) => {
+      const id = req.params.id;
+      const updateData = req.body;
+      const result = await productCollection.updateOne(
+        { _id: new ObjectId(id) },
+        { $set: updateData }
+      );
+      res.send(result);
+    });
 
+    // delete product 
+    app.delete('/products/:id', async (req, res) => {
+      const id = req.params.id;
+      const result = await productCollection.deleteOne({ _id: new ObjectId(id) });
+      res.send(result);
+    });
 
     // ---------------------------------------products end-points end ---------------------------------
 
