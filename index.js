@@ -31,6 +31,7 @@ async function run() {
   const usersCollection = db.collection('users')
   const addCollection = db.collection('advertisements')
   const productCollection = db.collection('Productts')
+  const vendorCollection = db.collection('Vendor')
 
   try {
     // Connect the client to the server	(optional starting in v4.7)
@@ -165,43 +166,42 @@ async function run() {
     });
 
     // ---------------------------------------products end-points end ---------------------------------
-app.get('/total/products', async (req, res) => {
-  try {
-    const page = parseInt(req.query.page) || 1;
-    const limit = parseInt(req.query.limit) || 12;
-    const skip = (page - 1) * limit;
-    const sort = req.query.sort || 'desc';
-    const filterDate = req.query.date;
-    console.log(filterDate);
+    app.get('/total/products', async (req, res) => {
+      try {
+        const page = parseInt(req.query.page) || 1;
+        const limit = parseInt(req.query.limit) || 12;
+        const skip = (page - 1) * limit;
+        const sort = req.query.sort || 'desc';
+        const filterDate = req.query.date;
 
-    const query = {};
+        const query = {};
 
-    // ✅ Only apply date filter if valid
-    if (filterDate && !isNaN(new Date(filterDate))) {
-      query['prices'] = {
-        $elemMatch: {
-          date: filterDate,
-        },
-      };
-    }
+        // ✅ Only apply date filter if valid
+        if (filterDate && !isNaN(new Date(filterDate))) {
+          query['prices'] = {
+            $elemMatch: {
+              date: filterDate,
+            },
+          };
+        }
 
-    const sortOption = { 'prices.price': sort === 'asc' ? 1 : -1 };
+        const sortOption = { 'prices.price': sort === 'asc' ? 1 : -1 };
 
-    const total = await productCollection.countDocuments(query);
+        const total = await productCollection.countDocuments(query);
 
-    const products = await productCollection
-      .find(query)
-      .sort(sortOption)
-      .skip(skip)
-      .limit(limit)
-      .toArray();
+        const products = await productCollection
+          .find(query)
+          .sort(sortOption)
+          .skip(skip)
+          .limit(limit)
+          .toArray();
 
-    res.send({ total, products });
-  } catch (err) {
-    console.error('Error fetching products:', err);
-    res.status(500).send({ error: 'Failed to fetch products' });
-  }
-});
+        res.send({ total, products });
+      } catch (err) {
+        console.error('Error fetching products:', err);
+        res.status(500).send({ error: 'Failed to fetch products' });
+      }
+    });
 
 
 
@@ -240,7 +240,50 @@ app.get('/total/products', async (req, res) => {
     });
 
     // ---------------------------------------ads end-points end ---------------------------------
+    // Get all active advertisements
+    app.get('/advertisements', async (req, res) => {
+      try {
+        const ads = await addCollection
+          .find({ status: 'approved' }) // only show approved ads
+          .sort({ createdAt: -1 }) // newest first
+          .toArray();
 
+        res.status(200).json(ads);
+      } catch (error) {
+        console.error('Error fetching ads:', error);
+        res.status(500).json({ message: 'Internal server error' });
+      }
+    });
+    // ---------------------------------------vendor end-points added ---------------------------------
+    app.post('/featured-vendors', async (req, res) => {
+      const Vendor = req.body;
+      const result = await vendorCollection.insertOne(Vendor);
+      res.send(result)
+    })
+
+
+    app.get('/featured-vendors', async (req, res) => {
+      try {
+        const limit = parseInt(req.query.limit) || 6;
+
+        // Assuming you have a vendorCollection set up
+        const vendors = await vendorCollection.find({
+          $or: [
+            { vendorStatus : 'verified' },
+
+          ]
+        })
+          .limit(limit)
+          .toArray();
+
+        res.send(vendors);
+      } catch (err) {
+        console.error('Error fetching featured vendors:', err);
+        res.status(500).send({ message: 'Internal Server Error' });
+      }
+    });
+
+    // ---------------------------------------vendor end-points added ---------------------------------
 
 
     // Send a ping to confirm a successful connection
