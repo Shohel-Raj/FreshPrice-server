@@ -261,15 +261,26 @@ async function run() {
       res.send(result)
     })
 
+    // check if usser apply or not.
+    app.get('/featured-vendors/:email', async (req, res) => {
+      const email = req.params.email;
+      const vendor = await vendorCollection.findOne({ email });
+      if (!vendor) {
+        return res.status(404).json({ message: 'Vendor not found' });
+      }
+      res.send(vendor);
+    });
+
+
 
     app.get('/featured-vendors', async (req, res) => {
       try {
-        const limit = parseInt(req.query.limit) || 6;
+        const limit = parseInt(req.query.limit) || 8;
 
         // Assuming you have a vendorCollection set up
         const vendors = await vendorCollection.find({
           $or: [
-            { vendorStatus : 'verified' },
+            { vendorStatus: 'verified' },
 
           ]
         })
@@ -284,6 +295,67 @@ async function run() {
     });
 
     // ---------------------------------------vendor end-points added ---------------------------------
+    app.get('/products/grouped-by-market', async (req, res) => {
+      try {
+        const pipeline = [
+          {
+            // Join vendor data to products using vendorEmail => email
+            $lookup: {
+              from: 'Vendor',
+              localField: 'vendorEmail',
+              foreignField: 'email',
+              as: 'vendorInfo'
+            }
+          },
+          {
+            // Unwind to get single vendor object
+            $unwind: '$vendorInfo'
+          },
+          {
+            // Match only products where marketName === vendor.location
+            $match: {
+              $expr: { $eq: ['$marketName', '$vendorInfo.location'] }
+            }
+          },
+          {
+            // Group by marketName, aggregate products into array
+            $group: {
+              _id: '$marketName',
+              products: {
+                $push: {
+                  _id: '$_id',
+                  vendorEmail: '$vendorEmail',
+                  vendorName: '$vendorName',
+                  itemName: '$itemName',
+                  marketDescription: '$marketDescription',
+                  itemDescription: '$itemDescription',
+                  status: '$status',
+                  image: '$image',
+                  unitPrice: '$unitPrice',
+                  date: '$date',
+                  prices: '$prices',
+                }
+              }
+            }
+          },
+          {
+            // Optional: rename _id to marketName for easier usage
+            $project: {
+              _id: 0,
+              marketName: '$_id',
+              products: 1
+            }
+          }
+        ];
+
+        const groupedProducts = await productCollection.aggregate(pipeline).toArray();
+
+        res.status(200).json(groupedProducts);
+      } catch (error) {
+        console.error('Error grouping products by market:', error);
+        res.status(500).json({ message: 'Internal server error' });
+      }
+    });
 
 
     // Send a ping to confirm a successful connection
