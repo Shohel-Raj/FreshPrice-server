@@ -1,5 +1,6 @@
 require('dotenv').config()
 const express = require('express')
+const stripe = require('stripe')(process.env.STRIPE_SECRET_KEY);
 const cors = require('cors')
 const cookieParser = require('cookie-parser')
 const { MongoClient, ServerApiVersion, ObjectId, } = require('mongodb')
@@ -53,6 +54,8 @@ async function run() {
   const addCollection = db.collection('advertisements')
   const productCollection = db.collection('Productts')
   const vendorCollection = db.collection('Vendor')
+  const ordersCollection = db.collection('oders')
+  const watchlistCollection = db.collection('Watchlist')
 
   try {
     // Connect the client to the server	(optional starting in v4.7)
@@ -170,7 +173,7 @@ async function run() {
     // ---------------------------------------products end-points start ---------------------------------
 
 
-    app.get('/admin/statistics', verifyToken,verifyAdmin, async (req, res) => {
+    app.get('/admin/statistics', verifyToken, verifyAdmin, async (req, res) => {
       try {
         const pendingCountPromise = productCollection.countDocuments({ status: 'pending' });
         const verifiedCountPromise = productCollection.countDocuments({ status: 'verified' });
@@ -497,8 +500,109 @@ async function run() {
       }
     });
 
+    app.post('/create-payment-intent', async (req, res) => {
+      const { amount } = req.body;
+
+      if (!amount || amount <= 0) {
+        return res.status(400).json({ error: 'Invalid amount' });
+      }
+
+      try {
+        const paymentIntent = await stripe.paymentIntents.create({
+          amount: Math.round(amount * 100), // Convert to cents
+          currency: 'usd',
+          payment_method_types: ['card'],
+        });
+
+        res.send({ clientSecret: paymentIntent.client_secret });
+      } catch (error) {
+        console.error('Payment Intent Error:', error);
+        res.status(500).json({ error: 'Failed to create payment intent' });
+      }
+    });
+    // save order data in orders collection in db
+    app.post('/order', async (req, res) => {
+      const orderData = req.body
+      const result = await ordersCollection.insertOne(orderData)
+      res.send(result)
+    })
 
 
+    // watchlist
+
+
+
+    app.get('/watchlist/check/:userEmail/:productId', async (req, res) => {
+      const { userEmail, productId } = req.params;
+
+      try {
+        const exists = await watchlistCollection.findOne({ userEmail, productId });
+        res.send({ exists: !!exists });
+      } catch (err) {
+        console.error('Check watchlist error:', err);
+        res.status(500).send({ error: 'Failed to check watchlist' });
+      }
+    });
+
+    app.get('/watchlist/:userEmail', async (req, res) => {
+      const { userEmail } = req.params;
+
+      try {
+        const items = await watchlistCollection
+          .find({ userEmail })
+          .sort({ addedAt: -1 })
+          .toArray();
+
+        res.send(items);
+      } catch (err) {
+        console.error('Error fetching watchlist:', err);
+        res.status(500).send({ error: 'Failed to get watchlist' });
+      }
+    });
+    app.delete('/watchlist/:userEmail/:productId', async (req, res) => {
+      const { userEmail, productId } = req.params;
+
+      try {
+        const result = await watchlistCollection.deleteOne({ userEmail, productId });
+        if (result.deletedCount > 0) {
+          res.send({ success: true });
+        } else {
+          res.status(404).send({ error: 'Item not found in watchlist' });
+        }
+      } catch (err) {
+        console.error('Error deleting from watchlist:', err);
+        res.status(500).send({ error: 'Failed to delete from watchlist' });
+      }
+    });
+    app.post('/watchlist/add', async (req, res) => {
+      const { userEmail, productId } = req.body;
+
+      if (!userEmail || !productId) {
+        return res.status(400).send({ error: 'Missing required fields' });
+      }
+
+      try {
+        const existing = await watchlistCollection.findOne({ userEmail, productId });
+
+        if (existing) {
+          return res.status(409).send({ message: 'Already in watchlist' });
+        }
+
+        const result = await watchlistCollection.insertOne({
+          userEmail,
+          productId,
+          addedAt: new Date(),
+        });
+
+        res.send({ success: true, insertedId: result.insertedId });
+      } catch (err) {
+        console.error('Error adding to watchlist:', err);
+        res.status(500).send({ error: 'Failed to add to watchlist' });
+      }
+    });
+
+
+    
     // Send a ping to confirm a successful connection
     await client.db('admin').command({ ping: 1 })
     console.log(
