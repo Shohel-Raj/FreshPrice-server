@@ -26,6 +26,27 @@ const client = new MongoClient(process.env.MONGODB_URI, {
     deprecationErrors: true,
   },
 })
+
+const verifyToken = (req, res, next) => {
+  const authHeader = req.headers?.authorization;
+
+
+  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+    return res.status(401).send({ message: 'Unauthorized access: No token provided' });
+  }
+
+  const token = authHeader.split(' ')[1];
+
+  try {
+    const decoded = jwt.verify(token, process.env.ACCESS_TOKEN_SECRET);
+    req.decoded = decoded; // You can now access `req.decoded.email`, `role`, etc.
+    next();
+  } catch (error) {
+    console.error('JWT verification failed:', error.message);
+    return res.status(401).send({ message: 'Unauthorized access: Invalid token' });
+  }
+};
+
 async function run() {
   const db = client.db('FreshPrice')
   const usersCollection = db.collection('users')
@@ -36,6 +57,8 @@ async function run() {
   try {
     // Connect the client to the server	(optional starting in v4.7)
     await client.connect();
+
+
 
     // Generate jwt token
     app.post('/jwt', async (req, res) => {
@@ -51,7 +74,18 @@ async function run() {
       // 👉 No res.cookie()
       res.send({ success: true, token })
     })
+    const verifyAdmin = async (req, res, next) => {
+      const email = req?.decoded?.email
+      const user = await usersCollection.findOne({
+        email,
+      })
+      if (!user || user?.role !== 'admin')
+        return res
+          .status(403)
+          .send({ message: 'Admin only Actions!', role: user?.role })
 
+      next()
+    }
     // ---------------------------------------user end-points start ---------------------------------
     // save or update a users info in db
     app.post('/user', async (req, res) => {
@@ -106,7 +140,7 @@ async function run() {
 
 
     // get a user's role
-    app.get('/user/role/:email', async (req, res) => {
+    app.get('/user/role/:email', verifyToken, async (req, res) => {
       const email = req.params.email
       const result = await usersCollection.findOne({ email })
       if (!result) return res.status(404).send({ message: 'User Not Found.' })
@@ -115,7 +149,7 @@ async function run() {
 
 
     // admin use role update 
-    app.patch('/users/:id', async (req, res) => {
+    app.patch('/users/:id', verifyToken, verifyAdmin, async (req, res) => {
       const { id } = req.params;
       const { role } = req.body;
 
@@ -135,12 +169,104 @@ async function run() {
 
     // ---------------------------------------products end-points start ---------------------------------
 
-    app.post('/products', async (req, res) => {
+
+    app.get('/admin/statistics', verifyToken,verifyAdmin, async (req, res) => {
+      try {
+        const pendingCountPromise = productCollection.countDocuments({ status: 'pending' });
+        const verifiedCountPromise = productCollection.countDocuments({ status: 'verified' });
+        const userCountPromise = usersCollection.countDocuments({ role: 'user' });
+        const vendorCountPromise = vendorCollection.countDocuments({ vendorStatus: 'verified' });
+
+        // Await all counts in parallel
+        const [pendingCount, verifiedCount, userCount, vendorCount] = await Promise.all([
+          pendingCountPromise,
+          verifiedCountPromise,
+          userCountPromise,
+          vendorCountPromise,
+        ]);
+
+        res.send({
+          pendingProducts: pendingCount,
+          verifiedProducts: verifiedCount,
+          totalUsers: userCount,
+          totalVendors: vendorCount,
+        });
+      } catch (error) {
+        console.error('Failed to fetch admin statistics:', error);
+        res.status(500).send({ error: 'Failed to fetch statistics' });
+      }
+    });
+
+
+
+    app.get('/admin/products', verifyToken, verifyAdmin, async (req, res) => {
+      try {
+        const page = parseInt(req.query.page) || 1;
+        const limit = parseInt(req.query.limit) || 10;
+        const status = req.query.status;
+
+        const query = {};
+        if (status) {
+          query.status = status;
+        }
+
+        const skip = (page - 1) * limit;
+
+        const total = await productCollection.countDocuments(query);
+        const products = await productCollection
+          .find(query)
+          .skip(skip)
+          .limit(limit)
+          .toArray();
+
+        res.send({ total, products });
+      } catch (error) {
+        console.error('Failed to fetch admin products:', error);
+        res.status(500).send({ error: 'Internal Server Error' });
+      }
+    });
+    app.put('/admin/products/:id', verifyToken, verifyAdmin, async (req, res) => {
+      const id = req.params.id;
+      const { status, feedback = '' } = req.body;
+
+      try {
+        const result = await productCollection.updateOne(
+          { _id: new ObjectId(id) },
+          {
+            $set: {
+              status,
+              feedback,
+            },
+          }
+        );
+        res.send(result);
+      } catch (error) {
+        console.error('Failed to update product status:', error);
+        res.status(500).send({ error: 'Failed to update product' });
+      }
+    });
+
+    app.delete('/admin/products/:id', verifyToken, verifyAdmin, async (req, res) => {
+      const id = req.params.id;
+
+      try {
+        const result = await productCollection.deleteOne({ _id: new ObjectId(id) });
+        res.send(result);
+      } catch (error) {
+        console.error('Failed to delete product:', error);
+        res.status(500).send({ error: 'Failed to delete product' });
+      }
+    });
+
+
+
+
+    app.post('/products', verifyToken, async (req, res) => {
       const productData = req.body;
       const result = await productCollection.insertOne(productData);
       res.send(result)
     })
-    app.get('/products', async (req, res) => {
+    app.get('/products', verifyToken, async (req, res) => {
       const vendorEmail = req.query.vendor;
       // return  console.log(vendorEmail);
       const result = await productCollection.find({ vendorEmail }).toArray();
@@ -148,7 +274,7 @@ async function run() {
     });
 
     // patch ads 
-    app.patch('/products/:id', async (req, res) => {
+    app.patch('/products/:id', verifyToken, async (req, res) => {
       const id = req.params.id;
       const updateData = req.body;
       const result = await productCollection.updateOne(
@@ -159,7 +285,7 @@ async function run() {
     });
 
     // delete product 
-    app.delete('/products/:id', async (req, res) => {
+    app.delete('/products/:id', verifyToken, async (req, res) => {
       const id = req.params.id;
       const result = await productCollection.deleteOne({ _id: new ObjectId(id) });
       res.send(result);
@@ -174,9 +300,11 @@ async function run() {
         const sort = req.query.sort || 'desc';
         const filterDate = req.query.date;
 
-        const query = {};
+        const query = {
+          status: 'verified', // ✅ Only fetch verified products
+        };
 
-        // ✅ Only apply date filter if valid
+        // ✅ Apply date filter if valid
         if (filterDate && !isNaN(new Date(filterDate))) {
           query['prices'] = {
             $elemMatch: {
@@ -203,26 +331,45 @@ async function run() {
       }
     });
 
+    app.get('/products/:id', verifyToken, async (req, res) => {
+      const id = req.params.id;
+      const result = await productCollection.findOne({ _id: new ObjectId(id) });
+      res.send(result);
+    });
 
 
 
     // ---------------------------------------ads end-points start ---------------------------------
     // save vendor added advertisement to db
-    app.post('/advertisements', async (req, res) => {
+    app.post('/advertisements', verifyToken, async (req, res) => {
       const advertisement = req.body;
       const result = await addCollection.insertOne(advertisement);
       res.send(result)
     })
 
     // Get ads by vendor (requires vendorEmail in query)
-    app.get('/ads', async (req, res) => {
-      const { vendorEmail } = req.query;
-      const result = await addCollection.find({ email: vendorEmail }).toArray();
-      res.send(result);
+    app.get('/ads', verifyToken, async (req, res) => {
+      const { vendorEmail, status, page = 1, limit = 10 } = req.query;
+
+      const query = {};
+      if (vendorEmail) query.vendorEmail = vendorEmail;
+      if (status) query.status = status;
+
+      const skip = (parseInt(page) - 1) * parseInt(limit);
+      const total = await addCollection.countDocuments(query);
+
+      const ads = await addCollection.find(query)
+        .skip(skip)
+        .limit(parseInt(limit))
+        .toArray();
+
+      res.send({ ads, total });
     });
 
+
+
     // update ads 
-    app.put('/ads/:id', async (req, res) => {
+    app.put('/ads/:id', verifyToken, async (req, res) => {
       const id = req.params.id;
       const updateData = req.body;
       const result = await addCollection.updateOne(
@@ -233,7 +380,7 @@ async function run() {
     });
 
     // delete ads 
-    app.delete('/ads/:id', async (req, res) => {
+    app.delete('/ads/:id', verifyToken, async (req, res) => {
       const id = req.params.id;
       const result = await addCollection.deleteOne({ _id: new ObjectId(id) });
       res.send(result);
@@ -295,30 +442,26 @@ async function run() {
     });
 
     // ---------------------------------------vendor end-points added ---------------------------------
-    app.get('/products/grouped-by-market', async (req, res) => {
+    app.get('/grouped-by-market', async (req, res) => {
       try {
-        const pipeline = [
+        const groupedProducts = await productCollection.aggregate([
           {
-            // Join vendor data to products using vendorEmail => email
             $lookup: {
               from: 'Vendor',
               localField: 'vendorEmail',
               foreignField: 'email',
-              as: 'vendorInfo'
-            }
+              as: 'vendorInfo',
+            },
           },
+          { $unwind: '$vendorInfo' },
           {
-            // Unwind to get single vendor object
-            $unwind: '$vendorInfo'
-          },
-          {
-            // Match only products where marketName === vendor.location
             $match: {
-              $expr: { $eq: ['$marketName', '$vendorInfo.location'] }
-            }
+              $expr: {
+                $eq: ['$marketName', '$vendorInfo.location'],
+              },
+            },
           },
           {
-            // Group by marketName, aggregate products into array
             $group: {
               _id: '$marketName',
               products: {
@@ -334,28 +477,26 @@ async function run() {
                   unitPrice: '$unitPrice',
                   date: '$date',
                   prices: '$prices',
-                }
-              }
-            }
+                },
+              },
+            },
           },
           {
-            // Optional: rename _id to marketName for easier usage
             $project: {
               _id: 0,
               marketName: '$_id',
-              products: 1
-            }
-          }
-        ];
-
-        const groupedProducts = await productCollection.aggregate(pipeline).toArray();
+              products: 1,
+            },
+          },
+        ]).toArray();
 
         res.status(200).json(groupedProducts);
       } catch (error) {
-        console.error('Error grouping products by market:', error);
+        console.error('[GET /grouped-by-market] Aggregation error:', error);
         res.status(500).json({ message: 'Internal server error' });
       }
     });
+
 
 
     // Send a ping to confirm a successful connection
