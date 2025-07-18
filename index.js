@@ -56,6 +56,7 @@ async function run() {
   const vendorCollection = db.collection('Vendor')
   const ordersCollection = db.collection('oders')
   const watchlistCollection = db.collection('Watchlist')
+  const reviewCollection = db.collection('reviews')
 
   try {
     // Connect the client to the server	(optional starting in v4.7)
@@ -418,9 +419,9 @@ async function run() {
       if (!vendor) {
         return res.status(404).json({ message: 'Vendor not found' });
       }
+     return console.log(vendor);
       res.send(vendor);
     });
-
 
 
     app.get('/featured-vendors', async (req, res) => {
@@ -445,7 +446,7 @@ async function run() {
     });
 
     // ---------------------------------------vendor end-points added ---------------------------------
-    app.get('/grouped-by-market', async (req, res) => {
+    app.get('/4', async (req, res) => {
       try {
         const groupedProducts = await productCollection.aggregate([
           {
@@ -526,24 +527,24 @@ async function run() {
       const result = await ordersCollection.insertOne(orderData)
       res.send(result)
     })
-
-
-    // watchlist
-
-
-
-    app.get('/watchlist/check/:userEmail/:productId', async (req, res) => {
-      const { userEmail, productId } = req.params;
+    app.get('/orders/:userEmail',verifyToken, async (req, res) => {
+      const { userEmail } = req.params;
 
       try {
-        const exists = await watchlistCollection.findOne({ userEmail, productId });
-        res.send({ exists: !!exists });
+        const orders = await ordersCollection
+          .find({ userEmail })
+          .sort({ orderDate: -1 }) // newest first
+          .toArray();
+
+        res.send(orders);
       } catch (err) {
-        console.error('Check watchlist error:', err);
-        res.status(500).send({ error: 'Failed to check watchlist' });
+        console.error('Error fetching orders:', err);
+        res.status(500).send({ error: 'Failed to get orders' });
       }
     });
 
+
+    // watchlist
     app.get('/watchlist/:userEmail', async (req, res) => {
       const { userEmail } = req.params;
 
@@ -553,25 +554,22 @@ async function run() {
           .sort({ addedAt: -1 })
           .toArray();
 
-        res.send(items);
-      } catch (err) {
-        console.error('Error fetching watchlist:', err);
-        res.status(500).send({ error: 'Failed to get watchlist' });
-      }
-    });
-    app.delete('/watchlist/:userEmail/:productId', async (req, res) => {
-      const { userEmail, productId } = req.params;
+        // Fetch full product details
+        const populated = await Promise.all(
+          items.map(async (item) => {
+            const product = await productCollection.findOne({ _id: new ObjectId(item.productId) });
 
-      try {
-        const result = await watchlistCollection.deleteOne({ userEmail, productId });
-        if (result.deletedCount > 0) {
-          res.send({ success: true });
-        } else {
-          res.status(404).send({ error: 'Item not found in watchlist' });
-        }
+            return {
+              ...item,
+              product,
+            };
+          })
+        );
+
+        res.send(populated);
       } catch (err) {
-        console.error('Error deleting from watchlist:', err);
-        res.status(500).send({ error: 'Failed to delete from watchlist' });
+        console.error('Error fetching watchlist with products:', err);
+        res.status(500).send({ error: 'Failed to get watchlist' });
       }
     });
     app.post('/watchlist/add', async (req, res) => {
@@ -600,9 +598,150 @@ async function run() {
         res.status(500).send({ error: 'Failed to add to watchlist' });
       }
     });
+    app.delete('/watchlist/:userEmail/:productId', async (req, res) => {
+      const { userEmail, productId } = req.params;
+
+      try {
+        const result = await watchlistCollection.deleteOne({ userEmail, productId });
+        if (result.deletedCount > 0) {
+          res.send({ success: true });
+        } else {
+          res.status(404).send({ error: 'Item not found in watchlist' });
+        }
+      } catch (err) {
+        console.error('Error deleting from watchlist:', err);
+        res.status(500).send({ error: 'Failed to delete from watchlist' });
+      }
+    });
+
+    // -------------------- review ------------------
+
+    app.post('/reviews',verifyToken, async (req, res) => {
+      const review = req.body;
+      review.createdAt = new Date();
+      const result = await reviewCollection.insertOne(review);
+      res.send(result);
+    });
 
 
-    
+    app.get('/reviews/:productId',verifyToken, async (req, res) => {
+      const { productId } = req.params;
+      const reviews = await reviewCollection
+        .find({ productId })
+        .sort({ createdAt: -1 })
+        .toArray();
+      res.send(reviews);
+    });
+    app.get('/products/price-history/:productId',verifyToken, async (req, res) => {
+      const { productId } = req.params;
+
+      try {
+
+        const product = await productCollection.findOne(
+          { _id: new ObjectId(productId) },
+          { projection: { prices: 1 } }
+        );
+
+        if (!product) {
+          return res.status(404).send({ error: 'Product not found' });
+        }
+
+        // Sort prices by createdAt ascending
+        const sortedPrices = product.prices?.sort((a, b) =>
+          new Date(a.createdAt) - new Date(b.createdAt)
+        ) || [];
+
+        res.send(sortedPrices);
+      } catch (error) {
+        console.error('Failed to fetch price history:', error);
+        res.status(500).send({ error: 'Internal server error' });
+      }
+    });
+
+
+    // ------------------- tranding for user -----------------------------
+
+app.get('/distinct-item-names',verifyToken, async (req, res) => {
+  try {
+    const search = req.query.search || '';
+
+    const pipeline = [
+      {
+        $match: {
+          status: 'verified',
+          itemName: { $regex: search, $options: 'i' }, // optional search
+        },
+      },
+      {
+        $group: {
+          _id: '$itemName',
+        },
+      },
+      {
+        $sort: { _id: 1 }, // sort alphabetically
+      },
+      {
+        $project: {
+          _id: 0,
+          itemName: '$_id',
+        },
+      },
+    ];
+
+    const result = await productCollection.aggregate(pipeline).toArray();
+    const itemNames = result.map(item => item.itemName);
+
+    res.send(itemNames);
+  } catch (err) {
+    console.error('Failed to get item names:', err);
+    res.status(500).send({ error: 'Failed to get item names' });
+  }
+});
+app.get('/products/price-trends/:itemName',verifyToken, async (req, res) => {
+  const { itemName } = req.params;
+
+  try {
+    const result = await productCollection.aggregate([
+      {
+        $match: {
+          itemName: itemName,
+          status: 'verified',
+        },
+      },
+      {
+        $unwind: '$prices',
+      },
+      {
+        $project: {
+          vendorName: 1,
+          vendorEmail: 1,
+          date: '$prices.date',
+          price: '$prices.price',
+        },
+      },
+      {
+        $group: {
+          _id: '$vendorEmail',
+          vendorName: { $first: '$vendorName' },
+          prices: {
+            $push: {
+              date: '$date',
+              price: '$price',
+            },
+          },
+        },
+      },
+    ]).toArray();
+
+    res.send(result);
+  } catch (err) {
+    console.error('Failed to get price trends:', err);
+    res.status(500).send({ error: 'Failed to get price trends' });
+  }
+});
+
+
+
     // Send a ping to confirm a successful connection
     await client.db('admin').command({ ping: 1 })
     console.log(
