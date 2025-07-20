@@ -9,7 +9,7 @@ const port = process.env.PORT || 3000
 const app = express()
 // middleware
 const corsOptions = {
-  origin: ['http://localhost:5173', 'http://localhost:5174'],
+  origin: ['http://localhost:5173', 'http://localhost:5174','https://price-tracker-local.web.app'],
   credentials: true,
   optionSuccessStatus: 200,
 }
@@ -60,7 +60,7 @@ async function run() {
 
   try {
     // Connect the client to the server	(optional starting in v4.7)
-    await client.connect();
+    // await client.connect();
 
 
 
@@ -114,33 +114,33 @@ async function run() {
     })
 
 
-    app.get('/users', async (req, res) => {
-      try {
-        const page = parseInt(req.query.page) || 1;
-        const limit = parseInt(req.query.limit) || 10;
-        const skip = (page - 1) * limit;
-        const emailToSkip = req.query.email;
+    app.get('/admin/users', verifyToken, verifyAdmin, async (req, res) => {
+      const page = parseInt(req.query.page) || 1;
+      const limit = parseInt(req.query.limit) || 10;
+      const skip = (page - 1) * limit;
+      const emailToSkip = req.query.email;
+      const search = req.query.search || '';
 
-        const filter = emailToSkip ? { email: { $ne: emailToSkip } } : {};
+      const filter = {
+        email: { $ne: emailToSkip },
+        $or: [
+          { name: { $regex: search, $options: 'i' } },
+          { email: { $regex: search, $options: 'i' } }
+        ]
+      };
 
-        const totalUsers = await usersCollection.countDocuments(filter);
-        const users = await usersCollection
-          .find(filter)
-          .skip(skip)
-          .limit(limit)
-          .toArray();
+      const totalUsers = await usersCollection.countDocuments(filter);
+      const users = await usersCollection.find(filter).skip(skip).limit(limit).toArray();
 
-        res.status(200).json({
-          users,
-          totalUsers,
-          currentPage: page,
-          totalPages: Math.ceil(totalUsers / limit),
-        });
-      } catch (error) {
-        console.error('Error fetching users:', error);
-        res.status(500).json({ message: 'Internal server error' });
-      }
+      res.send({
+        users,
+        totalUsers,
+        currentPage: page,
+        totalPages: Math.ceil(totalUsers / limit)
+      });
     });
+
+
 
 
     // get a user's role
@@ -166,6 +166,143 @@ async function run() {
 
       res.send(result);
     });
+
+    // GET /admin/vendors?page=1&limit=10&status=verified|pending|rejected (optional)
+    app.get('/admin/vendors', verifyToken, verifyAdmin, async (req, res) => {
+      const page = parseInt(req.query.page) || 1;
+      const limit = parseInt(req.query.limit) || 10;
+      const status = req.query.status;
+
+      const query = status ? { vendorStatus: status } : {};
+
+      try {
+        const total = await vendorCollection.countDocuments(query);
+        const vendors = await vendorCollection
+          .find(query)
+          .skip((page - 1) * limit)
+          .limit(limit)
+          .toArray();
+
+        res.send({
+          vendors,
+          totalPages: Math.ceil(total / limit),
+          currentPage: page,
+          totalItems: total,
+        });
+      } catch (error) {
+        console.error('Failed to fetch vendors:', error);
+        res.status(500).send({ error: 'Internal server error' });
+      }
+    });
+
+    // PATCH /admin/vendor/status/:id
+    app.patch('/admin/vendor/status/:id', verifyToken, verifyAdmin, async (req, res) => {
+      const vendorId = req.params.id;
+      const { status } = req.body;
+
+      if (!status) {
+        return res.status(400).send({ error: 'Status field is required.' });
+      }
+
+      try {
+        const result = await vendorCollection.updateOne(
+          { _id: new ObjectId(vendorId) },
+          { $set: { status } }
+        );
+
+        if (result.modifiedCount === 0) {
+          return res.status(404).send({ error: 'Vendor not found or status unchanged.' });
+        }
+
+        res.send({ success: true, message: 'Vendor status updated successfully.' });
+      } catch (error) {
+        console.error('Error updating vendor status:', error);
+        res.status(500).send({ error: 'Internal server error.' });
+      }
+    });
+    // GET /admin/orders?page=1&limit=10&status=pending
+    app.get('/admin/orders', verifyToken, verifyAdmin, async (req, res) => {
+      try {
+        const page = parseInt(req.query.page) || 1;
+        const limit = parseInt(req.query.limit) || 10;
+        const status = req.query.status;
+
+        const filter = status ? { status } : {};
+        const skip = (page - 1) * limit;
+
+        const [orders, totalOrders] = await Promise.all([
+          ordersCollection.find(filter).skip(skip).limit(limit).toArray(),
+          ordersCollection.countDocuments(filter)
+        ]);
+
+        res.send({
+          orders,
+          totalPages: Math.ceil(totalOrders / limit),
+          totalOrders
+        });
+      } catch (error) {
+        console.error('Error fetching orders:', error);
+        res.status(500).send({ error: 'Internal server error.' });
+      }
+    });
+    app.get('/admin/recent-orders', verifyToken, verifyAdmin, async (req, res) => {
+      try {
+        const recentOrders = await ordersCollection
+          .find({})
+          .sort({ orderDate: -1 }) // newest first
+          .limit(6)
+          .toArray();
+
+        res.send(recentOrders);
+      } catch (error) {
+        console.error('Error fetching recent orders:', error);
+        res.status(500).send({ error: 'Internal server error' });
+      }
+    });
+
+    app.get('/admin/statistics/graph', verifyToken, verifyAdmin, async (req, res) => {
+      try {
+        const pipeline = (collection, dateField) => ([
+          {
+            $group: {
+              _id: {
+                year: { $year: { $toDate: `$${dateField}` } },
+                month: { $month: { $toDate: `$${dateField}` } },
+              },
+              count: { $sum: 1 },
+            },
+          },
+          {
+            $sort: { '_id.year': 1, '_id.month': 1 },
+          },
+          {
+            $project: {
+              _id: 0,
+              year: '$_id.year',
+              month: '$_id.month',
+              count: 1,
+            },
+          },
+        ]);
+
+        const [userStats, vendorStats, productStats] = await Promise.all([
+          client.db('FreshPrice').collection('users').aggregate(pipeline('users', 'created_at')).toArray(),
+          client.db('FreshPrice').collection('Vendor').aggregate(pipeline('Vendor', 'createdAt')).toArray(),
+          client.db('FreshPrice').collection('Productts').aggregate(pipeline('Productts', 'createdAt')).toArray(),
+        ]);
+
+        res.send({
+          userStats,
+          vendorStats,
+          productStats,
+        });
+      } catch (error) {
+        console.error('Graph stats error:', error);
+        res.status(500).send({ error: 'Failed to generate graph stats' });
+      }
+    });
+
+
 
     // ---------------------------------------user end-points start ---------------------------------
 
@@ -406,21 +543,42 @@ async function run() {
       }
     });
     // ---------------------------------------vendor end-points added ---------------------------------
+
+    app.get('/self/vendor/info', verifyToken, async (req, res) => {
+      const email = req.query.email;
+
+      if (!email) {
+        return res.status(400).send({ message: 'Email query is required' });
+      }
+
+      try {
+        const vendor = await vendorCollection.findOne({ email });
+        if (!vendor) {
+          return res.status(404).send({ message: 'Vendor not found' });
+        }
+        res.send(vendor);
+      } catch (error) {
+        res.status(500).send({ message: 'Internal server error', error });
+      }
+    });
+
+
     app.post('/featured-vendors', async (req, res) => {
       const Vendor = req.body;
       const result = await vendorCollection.insertOne(Vendor);
       res.send(result)
     })
 
-    // check if usser apply or not.
+    // Check if user has applied as a vendor (returns true/false)
     app.get('/featured-vendors/:email', async (req, res) => {
       const email = req.params.email;
       const vendor = await vendorCollection.findOne({ email });
+
       if (!vendor) {
-        return res.status(404).json({ message: 'Vendor not found' });
+        return res.json({ applied: false }); // <- Important: always return applied
       }
-     return console.log(vendor);
-      res.send(vendor);
+
+      res.json({ applied: true }); // <- only return true if vendor found
     });
 
 
@@ -446,7 +604,7 @@ async function run() {
     });
 
     // ---------------------------------------vendor end-points added ---------------------------------
-    app.get('/4', async (req, res) => {
+    app.get('/grouped-by-market', async (req, res) => {
       try {
         const groupedProducts = await productCollection.aggregate([
           {
@@ -527,7 +685,7 @@ async function run() {
       const result = await ordersCollection.insertOne(orderData)
       res.send(result)
     })
-    app.get('/orders/:userEmail',verifyToken, async (req, res) => {
+    app.get('/orders/:userEmail', verifyToken, async (req, res) => {
       const { userEmail } = req.params;
 
       try {
@@ -616,7 +774,7 @@ async function run() {
 
     // -------------------- review ------------------
 
-    app.post('/reviews',verifyToken, async (req, res) => {
+    app.post('/reviews', verifyToken, async (req, res) => {
       const review = req.body;
       review.createdAt = new Date();
       const result = await reviewCollection.insertOne(review);
@@ -624,7 +782,7 @@ async function run() {
     });
 
 
-    app.get('/reviews/:productId',verifyToken, async (req, res) => {
+    app.get('/reviews/:productId', verifyToken, async (req, res) => {
       const { productId } = req.params;
       const reviews = await reviewCollection
         .find({ productId })
@@ -632,7 +790,7 @@ async function run() {
         .toArray();
       res.send(reviews);
     });
-    app.get('/products/price-history/:productId',verifyToken, async (req, res) => {
+    app.get('/products/price-history/:productId', verifyToken, async (req, res) => {
       const { productId } = req.params;
 
       try {
@@ -661,92 +819,107 @@ async function run() {
 
     // ------------------- tranding for user -----------------------------
 
-app.get('/distinct-item-names',verifyToken, async (req, res) => {
-  try {
-    const search = req.query.search || '';
+    app.get('/distinct-item-names', verifyToken, async (req, res) => {
+      try {
+        const search = req.query.search || '';
 
-    const pipeline = [
-      {
-        $match: {
-          status: 'verified',
-          itemName: { $regex: search, $options: 'i' }, // optional search
-        },
-      },
-      {
-        $group: {
-          _id: '$itemName',
-        },
-      },
-      {
-        $sort: { _id: 1 }, // sort alphabetically
-      },
-      {
-        $project: {
-          _id: 0,
-          itemName: '$_id',
-        },
-      },
-    ];
-
-    const result = await productCollection.aggregate(pipeline).toArray();
-    const itemNames = result.map(item => item.itemName);
-
-    res.send(itemNames);
-  } catch (err) {
-    console.error('Failed to get item names:', err);
-    res.status(500).send({ error: 'Failed to get item names' });
-  }
-});
-app.get('/products/price-trends/:itemName',verifyToken, async (req, res) => {
-  const { itemName } = req.params;
-
-  try {
-    const result = await productCollection.aggregate([
-      {
-        $match: {
-          itemName: itemName,
-          status: 'verified',
-        },
-      },
-      {
-        $unwind: '$prices',
-      },
-      {
-        $project: {
-          vendorName: 1,
-          vendorEmail: 1,
-          date: '$prices.date',
-          price: '$prices.price',
-        },
-      },
-      {
-        $group: {
-          _id: '$vendorEmail',
-          vendorName: { $first: '$vendorName' },
-          prices: {
-            $push: {
-              date: '$date',
-              price: '$price',
+        const pipeline = [
+          {
+            $match: {
+              status: 'verified',
+              itemName: { $regex: search, $options: 'i' }, // optional search
             },
           },
-        },
-      },
-    ]).toArray();
+          {
+            $group: {
+              _id: '$itemName',
+            },
+          },
+          {
+            $sort: { _id: 1 }, // sort alphabetically
+          },
+          {
+            $project: {
+              _id: 0,
+              itemName: '$_id',
+            },
+          },
+        ];
 
-    res.send(result);
-  } catch (err) {
-    console.error('Failed to get price trends:', err);
-    res.status(500).send({ error: 'Failed to get price trends' });
-  }
-});
+        const result = await productCollection.aggregate(pipeline).toArray();
+        const itemNames = result.map(item => item.itemName);
 
+        res.send(itemNames);
+      } catch (err) {
+        console.error('Failed to get item names:', err);
+        res.status(500).send({ error: 'Failed to get item names' });
+      }
+    });
+    app.get('/products/price-trends/:itemName', verifyToken, async (req, res) => {
+      const { itemName } = req.params;
+
+      try {
+        const result = await productCollection.aggregate([
+          {
+            $match: {
+              itemName: itemName,
+              status: 'verified',
+            },
+          },
+          {
+            $unwind: '$prices',
+          },
+          {
+            $project: {
+              vendorName: 1,
+              vendorEmail: 1,
+              date: '$prices.date',
+              price: '$prices.price',
+            },
+          },
+          {
+            $group: {
+              _id: '$vendorEmail',
+              vendorName: { $first: '$vendorName' },
+              prices: {
+                $push: {
+                  date: '$date',
+                  price: '$price',
+                },
+              },
+            },
+          },
+        ]).toArray();
+
+        res.send(result);
+      } catch (err) {
+        console.error('Failed to get price trends:', err);
+        res.status(500).send({ error: 'Failed to get price trends' });
+      }
+    });
+
+
+    app.get('/lowest-price-product', async (req, res) => {
+      try {
+        const lowestPriceProducts = await productCollection
+          .find({ status: 'verified' }) // Optional: Only show verified items
+          .sort({ unitPrice: 1 })       // 1 for ascending order (lowest first)
+          .limit(8)
+          .toArray();
+
+        res.send(lowestPriceProducts);
+      } catch (error) {
+        console.error('Error fetching lowest priced products:', error);
+        res.status(500).send({ message: 'Failed to fetch products.' });
+      }
+    });
 
 
     // Send a ping to confirm a successful connection
-    await client.db('admin').command({ ping: 1 })
-    console.log(
-      'Pinged your deployment. You successfully connected to MongoDB!'
-    )
+    // await client.db('admin').command({ ping: 1 })
+    // console.log(
+    //   'Pinged your deployment. You successfully connected to MongoDB!'
+    // )
   } finally {
     // Ensures that the client will close when you finish/error
   }
