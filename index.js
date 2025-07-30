@@ -157,11 +157,11 @@ async function run() {
       const { id } = req.params;
       const { role } = req.body;
 
-      const status = (role === 'admin' || role === 'vendor') ? 'verified' : 'not-verified';
+      const status = role;
 
       const result = await usersCollection.updateOne(
         { _id: new ObjectId(id) },
-        { $set: { role, status } }
+        { $set: {  status } }
       );
 
       res.send(result);
@@ -196,30 +196,54 @@ async function run() {
     });
 
     // PATCH /admin/vendor/status/:id
-    app.patch('/admin/vendor/status/:id', verifyToken, verifyAdmin, async (req, res) => {
-      const vendorId = req.params.id;
-      const { status } = req.body;
+ app.patch('/admin/vendor/status/:id', verifyToken, verifyAdmin, async (req, res) => {
+  const vendorId = req.params.id;
+  const { status, email } = req.body;
 
-      if (!status) {
-        return res.status(400).send({ error: 'Status field is required.' });
-      }
+  if (!status) {
+    return res.status(400).json({ error: 'Status field is required.' });
+  }
 
-      try {
-        const result = await vendorCollection.updateOne(
-          { _id: new ObjectId(vendorId) },
-          { $set: { status } }
+  if (!ObjectId.isValid(vendorId)) {
+    return res.status(400).json({ error: 'Invalid vendor ID.' });
+  }
+
+  try {
+    // Step 1: Check if vendor exists
+    const vendor = await vendorCollection.findOne({ _id: new ObjectId(vendorId) });
+
+    if (!vendor) {
+      return res.status(404).json({ error: 'Vendor not found.' });
+    }
+
+    // Step 2: Update vendor status if different
+    if (vendor.vendorStatus === status) {
+      return res.status(409).json({ error: 'Vendor status is already set to this value.' });
+    }
+
+    await vendorCollection.updateOne(
+      { _id: new ObjectId(vendorId) },
+      { $set: { vendorStatus: status } }
+    );
+
+    // Step 3: Optionally update user's role to 'vendor' if not already
+    if (email && status==='verified') {
+      const user = await usersCollection.findOne({ email });
+
+      if (user && user.role !== 'vendor') {
+        await usersCollection.updateOne(
+          { email },
+          { $set: { role: 'vendor' } }
         );
-
-        if (result.modifiedCount === 0) {
-          return res.status(404).send({ error: 'Vendor not found or status unchanged.' });
-        }
-
-        res.send({ success: true, message: 'Vendor status updated successfully.' });
-      } catch (error) {
-        console.error('Error updating vendor status:', error);
-        res.status(500).send({ error: 'Internal server error.' });
       }
-    });
+    }
+
+    res.json({ success: true, message: 'Vendor status updated successfully.' });
+  } catch (error) {
+    console.error('Error updating vendor status:', error);
+    res.status(500).json({ error: 'Internal server error.' });
+  }
+});
     // GET /admin/orders?page=1&limit=10&status=pending
     app.get('/admin/orders', verifyToken, verifyAdmin, async (req, res) => {
       try {
